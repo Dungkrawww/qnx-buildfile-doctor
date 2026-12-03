@@ -1,0 +1,25 @@
+# qnx-buildfile-doctor GOOD fixture: a minimal bootable x86_64 image.
+# Based on the QNX "From The Board Up #2" example (qnx.software, 2026)
+# and the canonical sample buildfiles in the QNX 7.1 docs.
+# Expected result: 0 errors, 0 warnings (with --sysroot fixtures/sysroot).
+
+[virtual=x86_64,multiboot] boot = {
+    startup-x86 -D 8250
+    procnto-smp-instr
+}
+[+script] .script = {
+    display_msg "Welcome to QNX 8.0"
+    devc-ser8250 -e -b115200 0x3f8,4 &
+    waitfor /dev/ser1 4
+    reopen /dev/ser1
+    procmgr_symlink ../../proc/boot/libc.so.2 /usr/lib/ldqnx.so.2
+    slogger2 &
+    [+session] sh &
+}
+[type=link] /dev/console=/dev/ser1
+[perms=0755] /proc/boot/myapp=myapp
+libc.so
+libm.so
+devc-ser8250
+slogger2
+esh

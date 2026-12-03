@@ -1,0 +1,11 @@
+# BAD fixture for E014: referenced host file does not exist.
+# Run with --sysroot fixtures/sysroot so the check is conclusive.
+[virtual=x86_64,multiboot] boot = {
+    startup-x86
+    procnto-smp-instr
+}
+[+script] .script = {
+    display_msg hi
+}
+no-such-binary
+[+optional] also-missing

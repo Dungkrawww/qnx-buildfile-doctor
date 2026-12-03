@@ -1,0 +1,4 @@
+# BAD fixture for W014 (world-writable) and W015 (setuid/setgid).
+[perms=0777] file1
+[perms=4755] file2
+[perms=a+w] file3

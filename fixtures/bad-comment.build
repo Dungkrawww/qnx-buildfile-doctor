@@ -1,0 +1,2 @@
+# BAD fixture for W001: '#' glued to the preceding token.
+libc.so# no space before the hash

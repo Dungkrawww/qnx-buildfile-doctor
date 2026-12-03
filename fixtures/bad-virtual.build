@@ -1,0 +1,5 @@
+# BAD fixture for E016: unknown CPU and bootfile in [virtual=...].
+[virtual=nosuchcpu,nosuchboot] boot = {
+    startup-x86
+    procnto-smp-instr
+}

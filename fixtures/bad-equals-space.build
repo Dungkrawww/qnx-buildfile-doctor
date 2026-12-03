@@ -1,0 +1,2 @@
+# BAD fixture for E005: space around '=' inside an attribute.
+[uid = 0] file1

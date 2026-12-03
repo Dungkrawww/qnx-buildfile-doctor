@@ -1,0 +1,5 @@
+# BAD fixture for E003: unknown attributes.
+# "data" was valid in QNX 6.x but is absent from the 7.1 mkifs list.
+[data=copy]
+devc-ser8250
+[frobnicate=1] esh

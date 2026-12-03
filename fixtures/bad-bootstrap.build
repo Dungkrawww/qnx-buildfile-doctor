@@ -1,0 +1,9 @@
+# BAD fixture for E011: bootstrap order wrong (procnto first,
+# startup last — the reverse of what the QNX docs require).
+[virtual=x86_64,multiboot] boot = {
+    procnto-smp-instr
+    startup-x86
+}
+[+script] .script = {
+    display_msg hi
+}

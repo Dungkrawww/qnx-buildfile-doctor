@@ -1,0 +1,3 @@
+# BAD fixture for W016: [type=link] for ldqnx.so.2.
+# The QNX docs recommend procmgr_symlink in the script instead.
+[type=link] /usr/lib/ldqnx.so.2=/proc/boot/libc.so

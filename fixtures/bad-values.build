@@ -1,0 +1,6 @@
+# BAD fixture for E004: invalid attribute values.
+[perms=0999] file1
+[type=banana] file2
+[uid=abc] file3
+[compress=12] file4
+[sha256=xyz] file5

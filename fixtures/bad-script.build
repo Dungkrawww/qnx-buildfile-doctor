@@ -1,0 +1,14 @@
+# BAD fixture for E012: startup script uses unsupported shell features
+# and bad modifiers. Each line should produce one E012.
+[virtual=x86_64,multiboot] boot = {
+    startup-x86
+    procnto-smp-instr
+}
+[+script] .script = {
+    ls > /tmp/out
+    cat file | grep x
+    echo $(date)
+    [pri=99z] devc-ser8250 &
+    [bogus=1] slogger2 &
+    waitfor /dev/ser1 soon
+}

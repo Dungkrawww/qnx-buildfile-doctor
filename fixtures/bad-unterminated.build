@@ -1,0 +1,4 @@
+# BAD fixture for E001: inline file never closed.
+[virtual=x86_64,multiboot] boot = {
+    startup-x86
+    procnto-smp-instr
