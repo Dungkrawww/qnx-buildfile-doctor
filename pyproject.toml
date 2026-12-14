@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qnx-buildfile-doctor"
-version = "0.1.0"
+version = "0.2.0"
 description = "Linter and validator for QNX mkifs buildfiles (QNX SDP 8.0 host tool)"
 readme = "README.md"
 requires-python = ">=3.9"

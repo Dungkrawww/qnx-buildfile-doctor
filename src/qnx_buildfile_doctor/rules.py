@@ -11,30 +11,39 @@ status of every rule):
   W001  '#' glued to the preceding token (docs require a space)
   W002  content on the same line as an inline file's '{' or '}'
   W010  no bootstrap [virtual=...]/[physical=...] section
-  E011  bootstrap order: first entry must be startup-*, last procnto
+  E011  bootstrap must be the first file entry; first bootstrap
+        executable startup-*, last procnto
   E012  startup script uses unsupported shell features / bad modifiers
-  W013  duplicate target path in the image
+        (incl. +|-critical; reopen takes 0-2 arguments)
+  E013  duplicate target path in the image (mkifs errors and exits
+        unless [+dupignore] is set)
   E014  referenced host file not found
   W014  world-writable permissions (perms with other-write)
   W015  setuid/setgid bits set
   W016  [type=link] for ldqnx.so.2 (docs prefer procmgr_symlink)
-  E016  unknown CPU or bootfile in [virtual=...]
+  E016  unknown CPU/bootfile in [virtual=...], or bootfile not
+        supported on that CPU (SDP 8.0 CPUs: x86_64, aarch64le)
+  E017  [+optional] on a bootstrap entry (forbidden by the docs)
   W017  bootstrap present but no [+script] section
   W018  estimated image size exceeds --max-image-size
+  W019  [physical=...] is not implemented in SDP 8.0; use [virtual=...]
+  W020  compress=1 (ZLIB): the image will not be bootable
 
 E001/E002/E005/W001/W002 are emitted by the parser; this module adds the
-rest. Rules that need the SDP docs (not yet installed) are marked
-UNVERIFIED in docs/rules.md and are either skipped or kept conservative.
+rest. Rules are verified against the QNX 8.0 mkifs docs (see
+docs/rules.md for the per-rule verification status).
 """
 
 from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .attributes import (
+    BOOTFILE_CPUS,
+    DEFAULT_CPU,
     KNOWN_ATTRIBUTES,
     KNOWN_BOOTFILES,
     KNOWN_CPUS,
@@ -45,7 +54,8 @@ from .parser import Buildfile, Entry, Finding
 
 __all__ = ["CheckContext", "run_rules", "SEARCH_SUBDIRS"]
 
-#: mkifs host search paths (7.1 mkifs "-r" docs), relative to the sysroot.
+#: mkifs host search paths (8.0 mkifs "-r" docs), relative to a rootdir
+#: or the sysroot.
 #: {proc} = PROCESSOR, {base} = PROCESSOR_BASE.
 SEARCH_SUBDIRS = [
     "{proc}/sbin",
@@ -67,18 +77,20 @@ class CheckContext:
     sysroot: Path | None = None
     buildfile_dir: Path = Path(".")
     max_image_size: int | None = None
+    #: mkifs -r rootdirs, evaluated left to right before the sysroot.
+    rootdirs: list[Path] = field(default_factory=list)
 
 
 def processor_base(processor: str) -> str:
-    """PROCESSOR_BASE for a PROCESSOR.
+    """PROCESSOR_BASE for a PROCESSOR (8.0 mkifs docs).
 
-    armle-v7 -> armle; anything else is used as-is. The exact mapping is
-    UNVERIFIED against SDP 8.0 docs (derived from the 7.1 search-path
-    docs, which only name the variables).
+    Strip everything from the first dash, then strip a trailing
+    "le"/"be": aarch64le -> aarch64, armle-v7 -> arm, x86_64 -> x86_64.
     """
-    if processor == "armle-v7":
-        return "armle"
-    return processor
+    base = processor.split("-", 1)[0]
+    if base.endswith(("le", "be")):
+        base = base[:-2]
+    return base
 
 
 # ---------------------------------------------------------------------------
@@ -86,15 +98,21 @@ def processor_base(processor: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _search_dirs(entry: Entry, buildfile: Buildfile, ctx: CheckContext) -> list[Path]:
+    """Host search order: buildfile dir, [search=...] dirs, the 9
+    default subdirs under each -r rootdir (left to right), then the
+    same subdirs under the sysroot (${QNX_TARGET})."""
     dirs: list[Path] = [ctx.buildfile_dir]
     search = entry.effective_attrs.get("search")
     if search and search.value:
         for part in search.value.split(":"):
             p = Path(part)
             dirs.append(p if p.is_absolute() else ctx.buildfile_dir / p)
+    proc = buildfile.processor
+    base = processor_base(proc)
+    for root in ctx.rootdirs:
+        for sub in SEARCH_SUBDIRS:
+            dirs.append(root / sub.format(proc=proc, base=base))
     if ctx.sysroot is not None:
-        proc = buildfile.processor
-        base = processor_base(proc)
         for sub in SEARCH_SUBDIRS:
             dirs.append(ctx.sysroot / sub.format(proc=proc, base=base))
     return dirs
@@ -107,7 +125,9 @@ def resolve_host(entry: Entry, buildfile: Buildfile, ctx: CheckContext):
     complete is True when the check is conclusive (absolute host path, or
     a sysroot was given so all search locations were tried). When the
     check is incomplete (relative path, no sysroot) a missing file is NOT
-    reported — the linter cannot know where mkifs would find it.
+    reported — the linter cannot know where mkifs would find it. (-r
+    rootdirs are searched before the sysroot but do not by themselves
+    make the check conclusive.)
     """
     host = entry.host
     if host is None or entry.inline is not None:
@@ -130,7 +150,8 @@ def resolve_host(entry: Entry, buildfile: Buildfile, ctx: CheckContext):
 # ---------------------------------------------------------------------------
 
 def _rule_attributes(buildfile: Buildfile) -> list[Finding]:
-    """E003 unknown attribute, E004 invalid value (except virtual)."""
+    """E003 unknown attribute, E004 invalid value (except virtual),
+    W020 compress=1 (ZLIB, image not bootable)."""
     out: list[Finding] = []
     for entry in buildfile.entries:
         for attr in entry.attrs:
@@ -139,16 +160,16 @@ def _rule_attributes(buildfile: Buildfile) -> list[Finding]:
                     out.append(Finding(
                         "E003", "error", attr.line,
                         f"Unknown attribute '[{attr.raw}]': {REMOVED_ATTRIBUTES[attr.name]}",
-                        "Remove it or check the SDP 8.0 mkifs docs; the "
-                        "7.1 list has no 'data' attribute.",
+                        "Remove it; the 8.0 mkifs attribute list has "
+                        "no 'data' attribute.",
                     ))
                 else:
                     out.append(Finding(
                         "E003", "error", attr.line,
                         f"Unknown attribute '[{attr.raw}]' (not in the "
-                        f"mkifs 7.1 attribute list).",
-                        "Check the spelling, or re-verify against the SDP "
-                        "8.0 mkifs docs if this is a new 8.0 attribute.",
+                        f"mkifs 8.0 attribute list).",
+                        "Check the spelling against the SDP 8.0 mkifs "
+                        "docs.",
                     ))
                 continue
             kind, validator, _note = KNOWN_ATTRIBUTES[attr.name]
@@ -158,6 +179,24 @@ def _rule_attributes(buildfile: Buildfile) -> list[Finding]:
                     f"Boolean attribute '[{attr.raw}]' must not take a value.",
                     f"Write [+{attr.name}] or [-{attr.name}].",
                 ))
+            elif kind == "bool-or-value":
+                # [+compress]/[-compress]/[compress] carry no value and
+                # are fine; [compress=N] must validate (N in 1,2,3).
+                if attr.value:
+                    if not validator(attr.value):
+                        out.append(Finding(
+                            "E004", "error", attr.line,
+                            f"Invalid value for '[{attr.raw}]'.",
+                            _value_hint(attr.name),
+                        ))
+                    elif attr.name == "compress" and attr.value == "1":
+                        out.append(Finding(
+                            "W020", "warning", attr.line,
+                            "compress=1 selects ZLIB compression; the "
+                            "resulting image is not bootable.",
+                            "Use compress=2 (LZO) or compress=3 (UCL8) "
+                            "for a bootable image.",
+                        ))
             elif kind == "value" and attr.name != "virtual":
                 if attr.value is None or not validator(attr.value):
                     out.append(Finding(
@@ -170,31 +209,45 @@ def _rule_attributes(buildfile: Buildfile) -> list[Finding]:
 
 def _value_hint(name: str) -> str:
     hints = {
-        "perms": "Use an octal mode (e.g. 0755) or a symbolic mode "
-                 "(e.g. a+xr); several may be comma-separated.",
-        "dperms": "Use an octal mode (e.g. 0755) or a symbolic mode.",
+        "perms": "Use an octal mode (e.g. 0755), a symbolic mode "
+                 "(e.g. a+xr), or '*' (host file mode).",
+        "dperms": "Use an octal mode (e.g. 0755), a symbolic mode, "
+                  "or '*' (host file mode).",
         "uid": "Use a number or '*' (take the uid from the host file).",
         "gid": "Use a number or '*' (take the gid from the host file).",
         "type": "Allowed types: link, fifo, file, dir.",
         "sha256": "Use exactly 64 hexadecimal digits.",
+        "sha512": "Use exactly 128 hexadecimal digits.",
+        "ifs_csa": "Use ifs_csa=none or ifs_csa=crc32c.",
+        "autoso": "Use autoso=none, autoso=list or autoso=add "
+                  "(n/l/a abbreviations allowed).",
+        "mtime": "Use mtime=* or mtime=YYYY-MM-DD-HH:MM:SS (UTC).",
         "cksum": "Use a plain number.",
-        "compress": "Use bare [compress] or a level 0-9, e.g. [compress=3].",
-        "image": "Use a hex address, e.g. image=0x10800000.",
-        "ram": "Use a hex address, e.g. ram=0x10000000.",
-        "chain": "Use a hex address, e.g. chain=0x10000000.",
+        "compress": "Use [+compress]/[-compress] or compress=1, 2 or 3 "
+                    "(1=ZLIB not bootable, 2=LZO, 3=UCL8).",
+        "image": "Use an addr_space_spec: [start][-end][,maxsize]"
+                 "[=totalsize][%align], e.g. image=0x1400000,16m or "
+                 "image=0x10800000%4096.",
+        "ram": "Use an addr_space_spec: [start][-end][,maxsize]"
+               "[=totalsize][%align], e.g. ram=0x10000000,64m.",
+        "chain": "Use a single address, e.g. chain=0x10000000.",
+        "phys_align": "Use phys_align=size[,group], e.g. phys_align=4k.",
+        "pagesizes": "Use pagesizes=size[,size]..., e.g. pagesizes=4k,2m.",
     }
     return hints.get(name, "Check the mkifs docs for this attribute.")
 
 
 def _rule_virtual(buildfile: Buildfile) -> list[Finding]:
-    """E016 unknown CPU or bootfile in [virtual=...]."""
+    """E016 unknown CPU/bootfile in [virtual=...], or a bootfile that
+    does not support the named CPU (8.0 table)."""
     out: list[Finding] = []
     for entry in buildfile.entries:
         for attr in entry.attrs:
             if attr.name != "virtual" or not attr.value:
                 continue
             head = attr.value.split(None, 1)[0]
-            parts = head.split(",")
+            # CPU and bootfile may be separated by "," or "/".
+            parts = re.split(r"[,/]", head)
             if len(parts) == 1:
                 cpu, boot = None, parts[0]
             elif len(parts) == 2:
@@ -203,25 +256,39 @@ def _rule_virtual(buildfile: Buildfile) -> list[Finding]:
                 out.append(Finding(
                     "E016", "error", attr.line,
                     f"Malformed [virtual={attr.value}]: expected "
-                    f"[cpu,]bootfile.",
+                    f"[cpu{{,|/}}]bootfile.",
                     "Example: [virtual=x86_64,multiboot] or "
-                    "[virtual=aarch64le,elf].",
+                    "[virtual=aarch64le/elf].",
                 ))
                 continue
-            if cpu is not None and cpu not in KNOWN_CPUS:
+            cpu_known = cpu is None or cpu in KNOWN_CPUS
+            if not cpu_known:
                 out.append(Finding(
                     "E016", "error", attr.line,
                     f"Unknown CPU '{cpu}' in [virtual={attr.value}].",
-                    f"CPUs in the 7.1 docs: {', '.join(sorted(KNOWN_CPUS))}.",
+                    f"CPUs in SDP 8.0: {', '.join(sorted(KNOWN_CPUS))}.",
                 ))
             boot = boot[:-5] if boot.endswith(".boot") else boot
-            if boot not in KNOWN_BOOTFILES:
+            boot_known = boot in KNOWN_BOOTFILES
+            if not boot_known:
                 out.append(Finding(
                     "E016", "error", attr.line,
                     f"Unknown bootfile '{boot}' in [virtual={attr.value}].",
-                    f"Bootfiles in the 7.1 docs: "
+                    f"Bootfiles in the 8.0 docs: "
                     f"{', '.join(sorted(KNOWN_BOOTFILES))}.",
                 ))
+            if cpu_known and boot_known:
+                # No CPU named -> mkifs uses the default CPU.
+                effective_cpu = cpu if cpu is not None else DEFAULT_CPU
+                if effective_cpu not in BOOTFILE_CPUS[boot]:
+                    out.append(Finding(
+                        "E016", "error", attr.line,
+                        f"Bootfile '{boot}' does not support CPU "
+                        f"'{effective_cpu}' in [virtual={attr.value}].",
+                        f"'{boot}' supports: "
+                        f"{', '.join(sorted(BOOTFILE_CPUS[boot]))} "
+                        f"(SDP 8.0 bootfile table).",
+                    ))
     return out
 
 
@@ -266,7 +333,7 @@ def _bootstrap_commands(entry: Entry) -> list[tuple[int, str]] | None:
 
 
 def _rule_bootstrap(buildfile: Buildfile) -> list[Finding]:
-    """W010 no bootstrap; E011 bootstrap order."""
+    """W010 no bootstrap; E011 bootstrap position and order."""
     out: list[Finding] = []
     bootstraps = [e for e in buildfile.entries if e.is_bootstrap and not e.sticky_only]
     if not bootstraps:
@@ -277,6 +344,18 @@ def _rule_bootstrap(buildfile: Buildfile) -> list[Finding]:
             "[virtual=x86_64,multiboot] boot = { startup-x86 ... procnto }.",
         ))
         return out
+    # The bootfile must be the first file specification (sticky-only
+    # attribute lines before it, e.g. [image=...], are fine).
+    file_entries = [e for e in buildfile.entries if not e.sticky_only]
+    for entry in bootstraps:
+        if file_entries and entry is not file_entries[0]:
+            out.append(Finding(
+                "E011", "error", entry.lineno,
+                "Bootstrap section is not the first file entry.",
+                "QNX docs: the bootfile must be the first file "
+                "specification in the buildfile; move the "
+                "[virtual=...] entry above the other file entries.",
+            ))
     for entry in bootstraps:
         commands = _bootstrap_commands(entry)
         if commands is None:
@@ -397,8 +476,9 @@ def _rule_script(buildfile: Buildfile) -> list[Finding]:
                             out.append(Finding(
                                 "E012", "error", lineno,
                                 f"Unknown script modifier '[{token}]'.",
-                                "Known modifiers: argv0=, cpu=, +|-external, "
-                                "pri=, sched_aps=, +|-session.",
+                                "Known modifiers: argv0=, cpu=, +|-critical, "
+                                "+|-external, pri=, sched_aps=, "
+                                "+|-session.",
                             ))
                     elif "=" in token:
                         name, value = token.split("=", 1)
@@ -406,8 +486,9 @@ def _rule_script(buildfile: Buildfile) -> list[Finding]:
                             out.append(Finding(
                                 "E012", "error", lineno,
                                 f"Unknown script modifier '[{token}]'.",
-                                "Known modifiers: argv0=, cpu=, +|-external, "
-                                "pri=, sched_aps=, +|-session.",
+                                "Known modifiers: argv0=, cpu=, +|-critical, "
+                                "+|-external, pri=, sched_aps=, "
+                                "+|-session.",
                             ))
                         elif not SCRIPT_MODIFIERS[name][1](value):
                             out.append(Finding(
@@ -460,22 +541,42 @@ def _rule_script(buildfile: Buildfile) -> list[Finding]:
                     "Move '&' to the end of the line.",
                 ))
                 continue
-            # waitfor / reopen arity and waitfor's numeric timeout.
+            # waitfor / reopen arity and their numeric timeouts.
+            # waitfor file [timeout]; reopen [device [wait_time]].
             cmd = words[0]
-            if cmd == "waitfor" and len(words) >= 3:
-                if not re.match(r"^[0-9]+(\.[0-9])?$", words[2]):
+            if cmd == "waitfor":
+                if len(words) > 3:
+                    out.append(Finding(
+                        "E012", "error", lineno,
+                        "waitfor takes a file and an optional timeout.",
+                        "Use e.g. 'waitfor /dev/ser1 4'.",
+                    ))
+                elif len(words) == 3 and not re.match(
+                    r"^[0-9]+(\.[0-9])?$", words[2]
+                ):
                     out.append(Finding(
                         "E012", "error", lineno,
                         f"waitfor timeout '{words[2]}' is not a number.",
                         "Use e.g. 'waitfor /dev/ser1 4' (one decimal place "
                         "at most; default 5.0).",
                     ))
-            if cmd == "reopen" and len(words) > 2:
-                out.append(Finding(
-                    "E012", "error", lineno,
-                    "reopen takes at most one filename.",
-                    "Use 'reopen /dev/console' or bare 'reopen'.",
-                ))
+            if cmd == "reopen":
+                if len(words) > 3:
+                    out.append(Finding(
+                        "E012", "error", lineno,
+                        "reopen takes at most a device and a wait time.",
+                        "Use 'reopen', 'reopen /dev/console' or "
+                        "'reopen /dev/console 5.0'.",
+                    ))
+                elif len(words) == 3 and not re.match(
+                    r"^[0-9]+(\.[0-9])?$", words[2]
+                ):
+                    out.append(Finding(
+                        "E012", "error", lineno,
+                        f"reopen wait time '{words[2]}' is not a number.",
+                        "Use e.g. 'reopen /dev/console 5.0' (one decimal "
+                        "place at most).",
+                    ))
     return out
 
 
@@ -483,26 +584,37 @@ def _rule_script(buildfile: Buildfile) -> list[Finding]:
 # File-list checks
 # ---------------------------------------------------------------------------
 
+def _has_dupignore(entry: Entry) -> bool:
+    attr = entry.effective_attrs.get("dupignore")
+    return attr is not None and attr.sign != "-"
+
+
 def _rule_duplicates(buildfile: Buildfile) -> list[Finding]:
+    """E013 duplicate target path. mkifs reports an error and exits on
+    a duplicate unless [+dupignore] is set (mkqnximage enables it
+    globally at the top of its buildfiles). Repeated [+include] of the
+    same file is ignored by mkifs, not an error."""
     out: list[Finding] = []
-    seen: dict[str, int] = {}
+    seen: dict[str, Entry] = {}
     for entry in buildfile.entries:
-        if entry.sticky_only or entry.target is None:
+        if entry.sticky_only or entry.target is None or entry.is_include:
             continue
         target = entry.effective_target()
         if target is None:
             continue
-        if target in seen:
-            out.append(Finding(
-                "W013", "warning", entry.lineno,
-                f"Duplicate target path '{target}' (first seen on line "
-                f"{seen[target]}).",
-                "mkifs behaviour for duplicate targets is UNVERIFIED "
-                "against SDP docs — it may reject the build or silently "
-                "keep one copy. Give each entry a unique target.",
-            ))
+        first = seen.get(target)
+        if first is not None:
+            if not (_has_dupignore(first) or _has_dupignore(entry)):
+                out.append(Finding(
+                    "E013", "error", entry.lineno,
+                    f"Duplicate target path '{target}' (first seen on "
+                    f"line {first.lineno}).",
+                    "mkifs reports an error and exits on duplicate "
+                    "targets. Give each entry a unique target, or set "
+                    "[+dupignore] if the duplicate is intentional.",
+                ))
         else:
-            seen[target] = entry.lineno
+            seen[target] = entry
     return out
 
 
@@ -510,6 +622,11 @@ def _rule_host_files(buildfile: Buildfile, ctx: CheckContext) -> list[Finding]:
     out: list[Finding] = []
     for entry in buildfile.entries:
         if entry.sticky_only or entry.host is None or entry.inline is not None:
+            continue
+        if entry.is_include:
+            # [+include] files are searched relative to the CWD, the
+            # search attributes and boot/build dirs — not the sysroot
+            # binary paths — so E014 would false-positive here.
             continue
         if entry.file_type in ("link", "dir"):
             continue
@@ -519,8 +636,8 @@ def _rule_host_files(buildfile: Buildfile, ctx: CheckContext) -> list[Finding]:
                 "E014", "error", entry.lineno,
                 f"Host file '{entry.host}' not found.",
                 "Add the file, fix the path, use a [search=...] directory, "
-                "pass --sysroot, or mark the entry [+optional] if it may "
-                "be absent.",
+                "pass --root/--sysroot, or mark the entry [+optional] if "
+                "it may be absent.",
             ))
     return out
 
@@ -597,6 +714,38 @@ def _rule_ldqnx_link(buildfile: Buildfile) -> list[Finding]:
     return out
 
 
+def _rule_physical(buildfile: Buildfile) -> list[Finding]:
+    """W019 [physical=...] is not implemented in SDP 8.0."""
+    out: list[Finding] = []
+    for entry in buildfile.entries:
+        for attr in entry.attrs:
+            if attr.name == "physical":
+                out.append(Finding(
+                    "W019", "warning", attr.line,
+                    "[physical=...] is not implemented in SDP 8.0.",
+                    "The 8.0 mkifs docs say to use [virtual=...] "
+                    "instead.",
+                ))
+    return out
+
+
+def _rule_optional_bootstrap(buildfile: Buildfile) -> list[Finding]:
+    """E017 [+optional] is forbidden for bootstrap executables."""
+    out: list[Finding] = []
+    for entry in buildfile.entries:
+        if entry.sticky_only:
+            continue
+        own_names = {attr.name for attr in entry.attrs}
+        if own_names & {"virtual", "physical"} and entry.is_optional:
+            out.append(Finding(
+                "E017", "error", entry.lineno,
+                "[+optional] is not allowed for bootstrap executables.",
+                "Remove [+optional] from the bootstrap entry; the "
+                "bootstrap must always be present.",
+            ))
+    return out
+
+
 def _rule_no_script(buildfile: Buildfile) -> list[Finding]:
     has_boot = any(e.is_bootstrap and not e.sticky_only for e in buildfile.entries)
     has_script = any(e.is_script and not e.sticky_only for e in buildfile.entries)
@@ -660,6 +809,8 @@ def run_rules(buildfile: Buildfile, ctx: CheckContext) -> list[Finding]:
     findings += _rule_host_files(buildfile, ctx)
     findings += _rule_permissions(buildfile)
     findings += _rule_ldqnx_link(buildfile)
+    findings += _rule_physical(buildfile)
+    findings += _rule_optional_bootstrap(buildfile)
     findings += _rule_no_script(buildfile)
     findings += _rule_image_size(buildfile, ctx)
     findings.sort(key=lambda f: (f.line, f.rule))

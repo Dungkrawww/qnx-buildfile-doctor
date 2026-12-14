@@ -1,3 +1,3 @@
-# BAD fixture for W013: two entries with the same target path.
+# BAD fixture for E013: two entries with the same target path.
 [perms=0755] /proc/boot/foo=libc.so
 [perms=0755] /proc/boot/foo=libm.so

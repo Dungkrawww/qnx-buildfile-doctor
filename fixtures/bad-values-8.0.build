@@ -1,0 +1,9 @@
+# BAD fixture for E004: values that are invalid under the SDP 8.0
+# grammars. Each line should produce one E004 (plus W010).
+[compress=4] file1
+[autoso=x] file2
+[mtime=besok] file3
+[ifs_csa=md5] file4
+[sha512=abc123] file5
+[image=banana] file6
+[phys_align=besar] file7

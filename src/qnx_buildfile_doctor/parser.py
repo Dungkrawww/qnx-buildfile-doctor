@@ -1,6 +1,6 @@
 """Buildfile parser for mkifs buildfiles (QNX Neutrino).
 
-Grammar implemented (QNX 7.1 public docs, fetched 2026-12-03):
+Grammar implemented (QNX 8.0 mkifs docs, fetched 2026-12-03):
 
 * Each logical line is ``[attributes] file_specification``; both parts
   are optional. An attribute-only line applies to all subsequent files
@@ -113,6 +113,12 @@ class Entry:
         return attr is not None and attr.sign != "-"
 
     @property
+    def is_include(self) -> bool:
+        """[+include] entry: another buildfile included in place."""
+        attr = self.effective_attrs.get("include")
+        return attr is not None and attr.sign != "-"
+
+    @property
     def file_type(self) -> str | None:
         attr = self.effective_attrs.get("type")
         return attr.value if attr is not None else None
@@ -144,7 +150,8 @@ class Buildfile:
             attr = entry.effective_attrs.get("virtual")
             if attr and attr.value:
                 head = attr.value.split(None, 1)[0]
-                parts = head.split(",")
+                # CPU and bootfile may be separated by "," or "/".
+                parts = re.split(r"[,/]", head)
                 if len(parts) == 2 and parts[0]:
                     return parts[0]
                 return DEFAULT_CPU
@@ -293,14 +300,14 @@ def _split_bracket_tokens(content: str, lineno: int) -> tuple[list[Attribute], l
             if value.startswith('"') and value.endswith('"') and len(value) >= 2:
                 value = _QUOTED.match(value).group(1) if _QUOTED.match(value) else value[1:-1]
         else:
-            # Bare name. A known *value* attribute may appear bare
-            # (e.g. [compress] — the 7.1 list shows it without "=value"
-            # while sample buildfiles show [compress=3]); accept it with
-            # an empty value and let the value validator decide.
+            # Bare name. A known *value* or *bool-or-value* attribute
+            # may appear bare (e.g. [compress] — the 8.0 docs show both
+            # [+compress] and [compress=3]); accept it with an empty
+            # value and let the value validator decide.
             from .attributes import KNOWN_ATTRIBUTES as _KNOWN
 
             bare = token
-            if bare in _KNOWN and _KNOWN[bare][0] == "value":
+            if bare in _KNOWN and _KNOWN[bare][0] in ("value", "bool-or-value"):
                 attrs.append(Attribute(name=bare, value="", sign=None,
                                        conditional=conditional, raw=raw,
                                        line=lineno))

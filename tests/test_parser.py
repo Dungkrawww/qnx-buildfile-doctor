@@ -74,6 +74,17 @@ class TestAttributes(unittest.TestCase):
         self.assertEqual(bf.findings, [])
         self.assertEqual(bf.entries[0].attrs[0].value, "")
 
+    def test_processor_slash_form(self):
+        # [virtual=aarch64le/uefi]: slash separator; the processor must
+        # be aarch64le, not the x86_64 default. (uefi is x86_64-only in
+        # 8.0 — that mismatch is E016's job, not the parser's.)
+        bf = parse("[virtual=aarch64le/uefi] boot = {\n}\n")
+        self.assertEqual(bf.processor, "aarch64le")
+
+    def test_include_entry_flagged(self):
+        bf = parse("[+include] other.build\n")
+        self.assertTrue(bf.entries[0].is_include)
+
 
 class TestFileSpecs(unittest.TestCase):
     def test_target_equals_host(self):

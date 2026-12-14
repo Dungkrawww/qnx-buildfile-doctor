@@ -1,0 +1,12 @@
+# GOOD fixture: duplicate targets are allowed with [+dupignore]
+# (mkqnximage enables it globally). Expected: no findings.
+[+dupignore]
+[virtual=x86_64,multiboot] boot = {
+    startup-x86
+    procnto-smp-instr
+}
+[+script] .script = {
+    display_msg hi
+}
+[perms=0755] /proc/boot/foo=libc.so
+[perms=0755] /proc/boot/foo=libm.so

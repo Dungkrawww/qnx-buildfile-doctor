@@ -1,7 +1,8 @@
 """Command-line interface for qnx-buildfile-doctor.
 
 Usage:
-    qbdoctor check <buildfile> [--sysroot DIR] [--format text|json]
+    qbdoctor check <buildfile> [--sysroot DIR] [--root DIR ...]
+                               [--format text|json]
                                [--max-image-size BYTES] [--strict]
 
 Exit codes: 0 = no errors (warnings allowed), 1 = one or more errors
@@ -47,6 +48,16 @@ def build_parser() -> argparse.ArgumentParser:
         "E014 is skipped for them.",
     )
     check.add_argument(
+        "--root",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Rootdir (mkifs -r): search the default binary paths under "
+        "this directory before ${QNX_TARGET}. Repeatable; evaluated "
+        "left to right.",
+    )
+    check.add_argument(
         "--format",
         choices=("text", "json"),
         default="text",
@@ -83,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         sysroot=args.sysroot,
         buildfile_dir=buildfile_path.resolve().parent,
         max_image_size=args.max_image_size,
+        rootdirs=args.root,
     )
     findings = run_rules(parsed, ctx)
     summary = summarize(findings)
@@ -94,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
         if ctx.sysroot is None:
             print(
                 "note: no --sysroot given; host-file checks (E014) were "
-                "skipped for relative paths.",
+                "skipped for relative paths (pass --sysroot and/or "
+                "--root to enable them).",
                 file=sys.stderr,
             )
 

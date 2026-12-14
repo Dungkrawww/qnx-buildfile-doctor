@@ -15,12 +15,17 @@ host, in seconds, and explains each problem with a fix.
 * **Grammar** — attribute syntax (`[uid=5 gid=5]`, not `[uid=5]
   [gid=5]`), no spaces around `=` in attributes, comments, inline
   files (`target = { ... }`), line continuations, quoted filenames.
-* **Attributes** — every attribute name against the mkifs catalog
-  (unknown names flagged; `data=` gets a specific hint — it was valid
-  in QNX 6.x but is absent from the 7.1 list), and value formats
-  (`perms`, `uid`/`gid`, `type`, `sha256`, `compress`, hex addresses…).
-* **Bootstrap** — a `[virtual=...]` section must start with a
-  `startup-*` program and end with `procnto`.
+* **Attributes** — every attribute name against the SDP 8.0 mkifs
+  catalog (39 attributes; unknown names flagged; `data=` gets a
+  specific hint — it was valid in QNX 6.x but is absent from the 8.0
+  list), and value formats (`perms=*`, `uid`/`gid`, `type`, `sha256`,
+  `sha512`, `ifs_csa`, `compress={1,2,3}`, `image`/`ram`
+  addr-space specs, `mtime`…).
+* **Bootstrap** — the `[virtual=...]` section must be the first file
+  entry, start with a `startup-*` program and end with `procnto`;
+  CPU/bootfile combinations are checked against the SDP 8.0 table
+  (CPUs `x86_64`/`aarch64le`), `[+optional]` on the bootstrap is an
+  error, and `[physical=...]` warns (not implemented in SDP 8.0).
 * **Startup script** — procnto scripts do not support shell features
   (`>`, `|`, `&&`, `$(`, backticks, `;`, loops, wildcards); validates
   script modifiers (`pri=`, `cpu=`, `+session`, `sched_aps=`…) and
@@ -28,7 +33,10 @@ host, in seconds, and explains each problem with a fix.
 * **File list** — duplicate target paths, missing host files (resolved
   through the sysroot search order), world-writable / setuid
   permissions, `[type=link]` for `ldqnx.so.2` (the docs prefer
-  `procmgr_symlink`), and an optional image-size budget.
+  `procmgr_symlink`), and an optional image-size budget. Duplicate
+  target paths are an error (mkifs exits) unless `[+dupignore]` is
+  set; host files resolve through `--root` dirs (mkifs `-r`, searched
+  before `${QNX_TARGET}`) and the sysroot search order.
 * **CI mode** — text or JSON output, non-zero exit on errors,
   `--strict` turns warnings into errors.
 
@@ -39,7 +47,7 @@ Full rule catalog: [docs/rules.md](docs/rules.md).
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e .
-.venv/bin/qbdoctor --version   # qbdoctor 0.1.0
+.venv/bin/qbdoctor --version   # qbdoctor 0.2.0
 ```
 
 No third-party dependencies — Python 3.9+ standard library only.
@@ -52,11 +60,12 @@ No third-party dependencies — Python 3.9+ standard library only.
 # relative paths, and the tool says so)
 qbdoctor check myboard.build
 
-# Check against a real SDP sysroot ($QNX_TARGET)
-qbdoctor check myboard.build --sysroot ~/qnx800/target/qnx8
+# Check against a real SDP sysroot ($QNX_TARGET), with an extra
+# mkifs -r rootdir searched before it
+qbdoctor check myboard.build --sysroot ~/qnx800/target/qnx --root ./myroot
 
 # JSON output for CI, plus an image-size budget of 16 MiB
-qbdoctor check myboard.build --sysroot ~/qnx800/target/qnx8 \
+qbdoctor check myboard.build --sysroot ~/qnx800/target/qnx \
     --format json --max-image-size 16777216
 
 # Fail the build on warnings too
@@ -76,22 +85,22 @@ myboard.build: 1 error(s), 0 warning(s)
 
 ## How the rules were verified (honesty note)
 
-The mkifs grammar and attribute catalog are taken from the **public
-QNX Neutrino 7.1 documentation** (mkifs Utilities Reference and the
-"Buildfile syntax" guide), read 2026-12-03, plus the QNX "From The
-Board Up" blog series for a QNX 8.0-era example. Each rule in
-[docs/rules.md](docs/rules.md) states its verification status.
+The mkifs grammar and attribute catalog are taken from the **QNX
+Neutrino 8.0 documentation** (mkifs Utilities Reference, fetched
+2026-12-03), cross-checked against the installed **SDP 8.0.0.00141**
+target. Each rule in [docs/rules.md](docs/rules.md) states its
+verification status.
 
-Two things are **not yet verified** and are marked as such wherever
-they matter:
+Three things remain **not fully verified** and are marked as such
+wherever they matter:
 
-1. The catalog is the **7.1** list. SDP 8.0 may add or drop
-   attributes; the 8.0 mkifs docs ship inside the SDP itself, which
-   requires a myQNX account and licence. Re-verification against the
-   installed SDP 8.0 docs is planned before submission.
-2. A few behaviours (duplicate target paths, a `#` glued to a token)
-   are flagged on the documented rules plus judgement, because the exact
-   `mkifs` reaction could not be tested without the SDP.
+1. The exact `mkifs` behaviour for a `#` glued to a token (W001).
+2. The `sched_aps` script modifier (kept because APS is a real 8.0
+   concept; the 8.0 modifier list is non-exhaustive — confirmation
+   against the APS docs is still pending).
+3. `${VAR}` expansion in `search`/path values is not modelled, and
+   neither are the `MKIFS_PATH` environment variable or the mkifs
+   `-l` option.
 
 ## The QNX connection (for the submission)
 
@@ -109,7 +118,7 @@ to reproduce it.
 ## Development
 
 ```bash
-python3 -m unittest discover -s tests -v   # 39 tests, stdlib only
+python3 -m unittest discover -s tests -v   # 52 tests, stdlib only
 ```
 
 Fixtures live in `fixtures/` (one good buildfile plus one bad buildfile

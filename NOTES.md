@@ -112,3 +112,49 @@ fixture → 6× E012, exit 1; JSON output parses.
    planned rules (lib-deps first), more fixtures from real BSP
    buildfiles, README polish, demo video (<3 min, screen recording),
    then publish repo + Devpost submit (separate GO).
+
+## 7. 2026-12-03 — re-verifikasi SDP 8.0 (dikerjakan 14 Des 2026)
+
+Sumber kebenaran baru: docs mkifs 8.0
+(https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkifs.html,
+dibaca penuh 3 Des 2026) + SDP 8.0.0.00141 terpasang di `~/qnx800`.
+Rencana perbaikan: `~/workspace/hackathons/qnx-sdp80-fix-plan.md`
+(termasuk koreksi parent: file `libc.so`/`libm.so` telanjang ADA di
+target SDP, jadi TIDAK ada fallback SONAME).
+
+Ketidaksesuaian katalog 7.1 yang diperbaiki di 0.2.0:
+
+* Atribut baru: `dupignore` (bool), `ifs_csa={none|crc32c}`,
+  `sha512` (128 hex) — katalog kini 39 atribut.
+* `compress` dua bentuk: boolean `[+|-compress]` dan
+  `compress={1,2,3}` (1=ZLIB tidak bootable → W020; 2=LZO; 3=UCL8).
+* `image`/`ram` grammar `addr_space_spec` penuh
+  (`[start][-end][,maxsize][=totalsize][%align]`, suffix k/m/g);
+  `chain` satu alamat saja.
+* `perms`/`dperms` terima `*`; `autoso` terima singkatan n/l/a;
+  `mtime` format pasti (`*` atau `YYYY-MM-DD-HH:MM:SS` UTC);
+  `phys_align=size[,group]`; `pagesizes` size bersuffix.
+* CPU 8.0 hanya `x86_64` + `aarch64le`; pemisah virtual koma ATAU
+  slash; tabel bootfile→CPU dicek (bios/kpi/multiboot/uefi x86_64
+  saja, raw aarch64le saja) → E016.
+* Modifier script `critical` ditambah (`sched_aps` dipertahankan);
+  `reopen [device [wait_time]]` 0–2 argumen; `waitfor` arity dicek.
+* `processor_base` sesuai algoritma docs (aarch64le→aarch64).
+* Aturan baru: W019 `physical` tidak diimplementasikan di 8.0;
+  E017 `[+optional]` dilarang di bootstrap; E011 diperluas (bootfile
+  harus file entry pertama); W013→E013 (duplikat tanpa `+dupignore`
+  = mkifs error + exit; inklusi berulang diabaikan); `[+include]`
+  dilewati E014/duplikat.
+* CLI `--root` (mkifs `-r`, repeatable, dicari sebelum sysroot).
+
+Hasil uji (14 Des 2026): `python3 -m unittest discover -s tests -v`
+→ **52 tests OK** (dari 39). E2E: good fixture + fixture sysroot →
+exit 0 clean; bad-bootstrap → exit 1, 2× E011; good fixture +
+`--sysroot ~/qnx800/target/qnx` (SDP asli) → exit 0 clean
+(`libc.so` telanjang resolve langsung).
+
+Sisa UNVERIFIED: perilaku persis mkifs untuk `#` menempel (W001);
+konfirmasi `sched_aps` ke docs APS; ekspansi `${VAR}` di
+search/path tidak dimodelkan; `MKIFS_PATH` tidak dibaca; opsi `-l`
+dan argumen positional `directory` tidak dimodelkan; CWD mkifs
+diaproksimasi direktori buildfile.

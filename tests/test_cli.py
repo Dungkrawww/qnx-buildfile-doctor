@@ -3,6 +3,7 @@
 import io
 import json
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -48,6 +49,18 @@ class TestCli(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(data["summary"]["errors"], 2)
         self.assertEqual(data["findings"][0]["rule"], "E011")
+
+    def test_root_searches_before_sysroot(self):
+        # mkifs -r: with an empty sysroot, --root fixtures/sysroot must
+        # still resolve every host file in the good fixture.
+        with tempfile.TemporaryDirectory() as empty:
+            code, out = run_cli([
+                "check", str(FIXTURES / "good-x86_64.build"),
+                "--sysroot", empty,
+                "--root", str(SYSROOT),
+            ])
+        self.assertEqual(code, 0)
+        self.assertIn("clean", out)
 
     def test_strict_turns_warnings_into_errors(self):
         code, _out = run_cli(["check", str(FIXTURES / "bad-perms.build")])

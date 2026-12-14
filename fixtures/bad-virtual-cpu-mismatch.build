@@ -1,0 +1,9 @@
+# BAD fixture for E016: the bios bootfile only supports x86_64 in
+# SDP 8.0, not aarch64le.
+[virtual=aarch64le,bios] boot = {
+    startup-aarch64
+    procnto-smp-instr
+}
+[+script] .script = {
+    display_msg hi
+}

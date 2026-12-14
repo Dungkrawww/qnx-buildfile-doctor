@@ -1,0 +1,8 @@
+# BAD fixture for W019: [physical=...] is not implemented in SDP 8.0.
+[physical=x86_64,bios] boot = {
+    startup-x86
+    procnto-smp-instr
+}
+[+script] .script = {
+    display_msg hi
+}

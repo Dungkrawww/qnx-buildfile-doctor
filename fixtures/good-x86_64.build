@@ -1,6 +1,6 @@
 # qnx-buildfile-doctor GOOD fixture: a minimal bootable x86_64 image.
 # Based on the QNX "From The Board Up #2" example (qnx.software, 2026)
-# and the canonical sample buildfiles in the QNX 7.1 docs.
+# and the canonical sample buildfiles in the QNX 8.0 docs.
 # Expected result: 0 errors, 0 warnings (with --sysroot fixtures/sysroot).
 
 [virtual=x86_64,multiboot] boot = {

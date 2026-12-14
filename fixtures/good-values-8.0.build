@@ -1,0 +1,23 @@
+# GOOD fixture: SDP 8.0 value grammars. Expected: no findings.
+# (compress=1 is deliberately absent: it would trigger W020.)
+[virtual=x86_64,multiboot +compress] boot = {
+    startup-x86
+    procnto-smp-instr
+}
+[+script] .script = {
+    display_msg hi
+    reopen /dev/console 5.0
+    [+critical] slogger2 &
+}
+[compress=2] /proc/boot/file1=libc.so
+[compress=3] /proc/boot/file2=libc.so
+[autoso=list] /proc/boot/file3=libc.so
+[autoso=l] /proc/boot/file4=libc.so
+[mtime=*] /proc/boot/file5=libc.so
+[mtime=2026-12-14-10:00:00] /proc/boot/file6=libc.so
+[image=0x1400000,16m] /proc/boot/file7=libc.so
+[image=0x10800000%4096] /proc/boot/file8=libc.so
+[perms=*] /proc/boot/file9=libc.so
+[ifs_csa=crc32c] /proc/boot/file10=libc.so
+[sha512=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] /proc/boot/file11=libc.so
+[+include] missing-include.build

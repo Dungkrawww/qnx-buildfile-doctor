@@ -22,6 +22,12 @@ def check(name, sysroot=None):
     return run_rules(parsed, ctx)
 
 
+def check_text(text, sysroot=None):
+    parsed = parse_buildfile("test.build", text)
+    ctx = CheckContext(sysroot=sysroot, buildfile_dir=FIXTURES)
+    return run_rules(parsed, ctx)
+
+
 def rules_of(findings):
     return Counter(f.rule for f in findings)
 
@@ -93,10 +99,96 @@ class TestFixtures(unittest.TestCase):
         )
 
     def test_duplicate_target(self):
+        # mkifs errors and exits on duplicates without [+dupignore].
         self.assertEqual(
             rules_of(check("bad-duplicate.build")),
-            Counter({"W013": 1, "W010": 1}),
+            Counter({"E013": 1, "W010": 1}),
         )
+
+    def test_dupignore_allows_duplicate(self):
+        self.assertEqual(rules_of(check("good-dupignore.build")), Counter())
+
+    def test_physical_not_implemented(self):
+        self.assertEqual(
+            rules_of(check("bad-physical.build")),
+            Counter({"W019": 1}),
+        )
+
+    def test_optional_bootstrap_forbidden(self):
+        self.assertEqual(
+            rules_of(check("bad-optional-bootstrap.build")),
+            Counter({"E017": 1}),
+        )
+
+    def test_virtual_cpu_mismatch(self):
+        self.assertEqual(
+            rules_of(check("bad-virtual-cpu-mismatch.build")),
+            Counter({"E016": 1}),
+        )
+
+    def test_bad_values_8_0(self):
+        self.assertEqual(
+            rules_of(check("bad-values-8.0.build")),
+            Counter({"E004": 7, "W010": 1}),
+        )
+
+    def test_good_values_8_0(self):
+        # Also covers: [+compress], reopen with wait time, [+critical],
+        # and [+include] of a missing file skipping E014.
+        self.assertEqual(
+            rules_of(check("good-values-8.0.build", sysroot=SYSROOT)),
+            Counter(),
+        )
+
+    def test_virtual_slash_and_raw_cpu(self):
+        findings = check_text(
+            "[virtual=aarch64le/raw] boot = {\n"
+            "    startup-aarch64\n"
+            "    procnto-smp-instr\n"
+            "}\n"
+            "[+script] .script = {\n"
+            "    display_msg hi\n"
+            "}\n"
+        )
+        self.assertEqual(rules_of(findings), Counter())
+
+    def test_compress_1_warns_not_bootable(self):
+        findings = check_text(
+            "[virtual=x86_64,multiboot] boot = {\n"
+            "    startup-x86\n"
+            "    procnto-smp-instr\n"
+            "}\n"
+            "[+script] .script = {\n"
+            "    display_msg hi\n"
+            "}\n"
+            "[compress=1] file1\n"
+        )
+        self.assertEqual(rules_of(findings), Counter({"W020": 1}))
+
+    def test_reopen_bad_wait_time(self):
+        findings = check_text(
+            "[virtual=x86_64,multiboot] boot = {\n"
+            "    startup-x86\n"
+            "    procnto-smp-instr\n"
+            "}\n"
+            "[+script] .script = {\n"
+            "    reopen /dev/console soon\n"
+            "}\n"
+        )
+        self.assertEqual(rules_of(findings), Counter({"E012": 1}))
+
+    def test_bootstrap_must_be_first_file_entry(self):
+        findings = check_text(
+            "libc.so\n"
+            "[virtual=x86_64,multiboot] boot = {\n"
+            "    startup-x86\n"
+            "    procnto-smp-instr\n"
+            "}\n"
+            "[+script] .script = {\n"
+            "    display_msg hi\n"
+            "}\n"
+        )
+        self.assertEqual(rules_of(findings), Counter({"E011": 1}))
 
     def test_ldqnx_link(self):
         self.assertEqual(
